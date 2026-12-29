@@ -79,7 +79,8 @@ cdef double rotation_angle(double[:, :] p1, double x_mean, double y_mean) nogil:
     cxy /= len(p1)
     cdef double[:, :] v
     with gil:
-        _, v = eig(array([[cxx, cxy], [cxy, cyy]], dtype=f64))
+        # Symmetric matrix, so real; NumPy 2.6 returns complex dtype regardless
+        v = eig(array([[cxx, cxy], [cxy, cyy]], dtype=f64))[1].real
     # Calculate the orientation of the axes
     x, y = axes_v(v[:, 1], v[:, 0], p1, x_mean, y_mean)
     cdef double a1 = atan2(y, x)
