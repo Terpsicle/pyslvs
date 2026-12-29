@@ -398,11 +398,12 @@ cdef class VLink:
             self.color = None
         else:
             self.color = color_func(color_str)
-        self.points = array(list(points), dtype=int)
+        # 'l' is C long, matching `long[:]`; NumPy 2 made int 64-bit on Windows
+        self.points = array(list(points), dtype='l')
 
     cpdef void set_points(self, object points) except *:
         """The update function of points attribute."""
-        self.points = array(list(points), dtype=int)
+        self.points = array(list(points), dtype='l')
 
     cpdef Coord[:] points_pos(self, object vpoints) except *:
         """Get link positions from a VPoint list."""

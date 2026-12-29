@@ -310,7 +310,7 @@ cdef class FPlanar(ObjFunc):
         self.target_len = check_set.pop()
         # Change the target paths into memory view
         self.target_count = len(target)
-        self.target_nodes = zeros(self.target_count, dtype=int)
+        self.target_nodes = zeros(self.target_count, dtype='l')
         self.target = zeros((self.target_count, self.target_len, 2), dtype=f64)
         same = mech.get('same', {})
         self.shape_only = mech.get('shape_only', False)
@@ -331,7 +331,7 @@ cdef class FPlanar(ObjFunc):
         # Expressions (must be readonly)
         self.vpoints = list(mech.get('expression', []))
         self.pivots = array([i for i, vp in enumerate(self.vpoints)
-                             if (<VPoint>vp).grounded()], dtype=int)
+                             if (<VPoint>vp).grounded()], dtype='l')
         self.slider = {i for i, vp in enumerate(self.vpoints)
                        if (<VPoint>vp).is_slider()}
         inputs = OrderedDict(mech.get('input', {}))
