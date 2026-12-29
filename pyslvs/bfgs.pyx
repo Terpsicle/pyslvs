@@ -101,7 +101,7 @@ cdef class SolverSystem:
                 self.constants.push_back(x)
                 tmp_ptr = &self.constants.back()
                 self.constants.push_back(y)
-                self.points.push_back([tmp_ptr, &self.constants.back()])
+                self.points.push_back(Point(tmp_ptr, &self.constants.back()))
                 continue
             if vpoint.grounded():
                 if self.check_known(i):
@@ -114,12 +114,12 @@ cdef class SolverSystem:
                 if vpoint.type in {VJoint.P, VJoint.RP}:
                     self.sliders[i] = <int>self.slider_bases.size()
                     # Base point (slot) is fixed
-                    self.slider_bases.push_back([tmp_ptr, &self.constants.back()])
+                    self.slider_bases.push_back(Point(tmp_ptr, &self.constants.back()))
                     # Slot point (slot) is movable
                     self.params.push_back(x + cos(vpoint.angle))
                     tmp_ptr = &self.params.back()
                     self.params.push_back(y + sin(vpoint.angle))
-                    self.slider_slots.push_back([tmp_ptr, &self.params.back()])
+                    self.slider_slots.push_back(Point(tmp_ptr, &self.params.back()))
                     # Pin is movable
                     x = vpoint.c[1, 0]
                     y = vpoint.c[1, 1]
@@ -133,9 +133,9 @@ cdef class SolverSystem:
                     self.params.push_back(x)
                     tmp_ptr = &self.params.back()
                     self.params.push_back(y)
-                    self.points.push_back([tmp_ptr, &self.params.back()])
+                    self.points.push_back(Point(tmp_ptr, &self.params.back()))
                 else:
-                    self.points.push_back([tmp_ptr, &self.constants.back()])
+                    self.points.push_back(Point(tmp_ptr, &self.constants.back()))
                 continue
             if self.check_known(i):
                 continue
@@ -147,12 +147,12 @@ cdef class SolverSystem:
             if vpoint.type in {VJoint.P, VJoint.RP}:
                 self.sliders[i] = <int>self.slider_bases.size()
                 # Base point (slot) is movable
-                self.slider_bases.push_back([tmp_ptr, &self.params.back()])
+                self.slider_bases.push_back(Point(tmp_ptr, &self.params.back()))
                 # Slot point (slot) is movable
                 self.params.push_back(x + cos(vpoint.angle))
                 tmp_ptr = &self.params.back()
                 self.params.push_back(y + sin(vpoint.angle))
-                self.slider_slots.push_back([tmp_ptr, &self.params.back()])
+                self.slider_slots.push_back(Point(tmp_ptr, &self.params.back()))
                 if vpoint.pin_grounded():
                     # Pin is fixed
                     x = vpoint.c[1, 0]
@@ -160,7 +160,7 @@ cdef class SolverSystem:
                     self.constants.push_back(x)
                     tmp_ptr = &self.constants.back()
                     self.constants.push_back(y)
-                    self.points.push_back([tmp_ptr, &self.constants.back()])
+                    self.points.push_back(Point(tmp_ptr, &self.constants.back()))
                 else:
                     # Pin is movable
                     x = vpoint.c[1, 0]
@@ -175,10 +175,10 @@ cdef class SolverSystem:
                     self.params.push_back(x)
                     tmp_ptr = &self.params.back()
                     self.params.push_back(y)
-                    self.points.push_back([tmp_ptr, &self.params.back()])
+                    self.points.push_back(Point(tmp_ptr, &self.params.back()))
                 continue
             # Point is movable
-            self.points.push_back([tmp_ptr, &self.params.back()])
+            self.points.push_back(Point(tmp_ptr, &self.params.back()))
         # Link constraints
         # (automatic fill up the link length options of data keys)
         cdef int a, b, c, d
@@ -323,7 +323,7 @@ cdef class SolverSystem:
         self.data_values.push_back(coord.x)
         tmp_ptr = &self.data_values.back()
         self.data_values.push_back(coord.y)
-        self.points.push_back([tmp_ptr, &self.data_values.back()])
+        self.points.push_back(Point(tmp_ptr, &self.data_values.back()))
         return True
 
     cpdef void set_inputs(self, dict inputs):
