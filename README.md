@@ -66,6 +66,6 @@ python -m unittest
 
 ## Credits and license
 
-Original work by Yuan Chang, 2016-2022. The changes were directed by the owner of this repository, and written with Claude, an AI coding assistant.
+Original work by Yuan Chang, 2016-2022. This version was made together by Julian Hanks and Claude, an AI coding assistant. Julian set the goals and the design direction, made the decisions and tested the app. Claude wrote the code and the automated tests.
 
 [AGPL-3.0](LICENSE), the same as the original.
