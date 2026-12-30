@@ -1,3 +1,31 @@
+# Version 26.12
+
+A modified version by the revival project. Tested on Windows with Python 3.10
+and 3.13.
+
+Works again:
+
++ Builds with Cython 3 and works with NumPy 2.
+
+Accuracy:
+
++ The iterative solver checks every constraint in its own unit, and refuses
+  positions which do not fit. It accepted a crank half a degree past its limit.
++ Links can not flip into their mirror image.
++ Links which are exactly in line are solved. About a fifth to a quarter of
+  these positions were refused because of rounding.
++ Slots of sliders are reported at the right position, and mechanisms with
+  slots are solved at every angle.
++ `derivative` and `curvature` use centered differences. The result of
+  `derivative` can be one row longer than before.
++ `vpoint_dof` finds the freedom of mechanisms with redundant links.
+
+New:
+
++ `path_motion`: velocity and acceleration from the link equations.
++ `transmission_angle`, and `Kinematics` for mobility and dead centers.
++ 35 tests which compare the results with exact formulas.
+
 # Version 22.07
 
 + Periodic update.
