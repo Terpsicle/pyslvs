@@ -5,6 +5,8 @@ on:
     tags: [ v* ]
 jobs:
   python-build:
+    # This publishes to the accounts of the original author
+    if: github.repository_owner == 'KmolYuan'
     strategy:
       matrix:
         pyver:

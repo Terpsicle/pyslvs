@@ -2,6 +2,7 @@ name: Lint
 on: [push, pull_request]
 jobs:
   build:
+    if: github.repository_owner == 'KmolYuan'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v1
