@@ -130,6 +130,22 @@ class PositionTest(TestBase):
                 self.assertLess(
                     abs(slot[0] * pin[1] - slot[1] * pin[0]) / 80, 1e-6)
 
+    def test_inverted_slider_steps(self):
+        """The slot turns up to 1.5 times faster than the crank, so a step
+        which is fine for the crank can be too far for the slot."""
+        for step in (1, 3, 5, 10, 45):
+            vpoints = parse_vpoints(
+                "M[J[R, P[0, 0], L[ground, L1]], J[R, P[50, 0], L[ground, L2]], "
+                "J[RP, A[0], P[80, 0], L[L1, L2]]]")
+            for i in range(0, 361, step):
+                r = SolverSystem(vpoints, {(1, 2): i}).solve()
+                move(vpoints, r)
+                x, y = 50 + 30 * cos(radians(i)), 30 * sin(radians(i))
+                slot, pin = r[2]
+                self.assertLess(distance(pin, (x, y)), 1e-7, (step, i))
+                k = 80 / hypot(x, y)
+                self.assertLess(distance(slot, (x * k, y * k)), 1e-6, (step, i))
+
     def test_example_inverted_slider(self):
         """The slot pin used to leave its slot by 0.22 at one position."""
         expr, inputs = example_list("Inverted slider")
@@ -398,6 +414,10 @@ class DerivativeTest(TestBase):
             self.assertEqual(stop - start, len(v))
 
     def test_curvature(self):
-        for path in (self.circle(0, 360), self.circle(270, 361)):
-            for k in curvature(path):
-                self.assertAlmostEqual(1 / 50, k, 5)
+        for k in curvature(self.circle(0, 360)):
+            self.assertAlmostEqual(1 / 50, k, 5)
+        # Only one side is known at the ends of an unfinished path. The limit
+        # there is 0.1 percent, for samples of one degree
+        k = curvature(self.circle(270, 361))
+        for n in range(len(k)):
+            self.assertLess(abs(k[n] * 50 - 1), 1e-3, n)

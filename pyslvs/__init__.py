@@ -19,6 +19,7 @@ from .expression_parser import (
     color_names, color_rgb, parse_params, parse_pos, parse_vpoints,
     parse_vlinks, edges_view, graph2vpoints, PointArgs, LinkArgs,
 )
+from .kinematics import Kinematics, path_motion, transmission_angle
 from .example import example_list, all_examples
 from .collection import collection_list, all_collections, Collection
 from .efd import efd_fitting

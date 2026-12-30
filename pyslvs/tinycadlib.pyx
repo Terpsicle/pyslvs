@@ -158,7 +158,14 @@ cpdef int vpoint_dof(object vpoints):
         elif vp.type == VJoint.RP:
             j1 += link_count - 2
             j2 += 1
-    return 3 * (len(vlinks) - 1) - 2 * j1 - j2
+    cdef int dof = 3 * (len(vlinks) - 1) - 2 * j1 - j2
+    if dof < 1 and len(vlinks) > 1:
+        # The formula counts every link as useful. A redundant one, such as
+        # the third crank of a parallel linkage, does not stop the motion.
+        from .kinematics import Kinematics
+        return max(dof, Kinematics(
+            [vp for vp in vpoints if len(vp.links) > 1]).mobility())
+    return dof
 
 
 cdef inline int base_friend(int node, object vpoints):
