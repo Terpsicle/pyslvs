@@ -15,6 +15,7 @@ enum {
     INTERNAL_ANGLE,
     P2P_DISTANCE,
     LINE_INTERNAL_ANGLE,
+    POINT_ON_LINK,
 };
 
 double calc(Constraint *, size_t);

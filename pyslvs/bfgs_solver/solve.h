@@ -31,7 +31,7 @@ struct Constraint {
     unsigned type;
     Point *point1, *point2;
     Line *line1, *line2;
-    double *parameter;
+    double *parameter, *parameter2;
 };
 
 ///////////////////////////////////////
@@ -40,6 +40,8 @@ struct Constraint {
 
 // Geometric Constraints
 Constraint point_on_point(Point *, Point *);
+// The point is at p1 + u * (p2 - p1) + v * (p2 - p1 turned left)
+Constraint point_on_link(Point *, Line *, double *, double *);
 Constraint p2p_distance(Point *, Point *, double *);
 #ifdef __cplusplus
 [[maybe_unused]]

@@ -14,10 +14,11 @@ from typing import Sequence, Set
 from math import remainder
 cimport cython
 from cpython.mem cimport PyMem_Malloc, PyMem_Free
-from libc.math cimport M_PI, atan2, ceil, cos, fabs, sin
+from libc.math cimport M_PI, atan2, ceil, cos, fabs, sin, sqrt
 from libcpp.pair cimport pair
 from .sketch_solve cimport (
     point_on_point,
+    point_on_link,
     p2p_distance,
     internal_angle,
     point_on_line,
@@ -61,6 +62,7 @@ cdef class SolverSystem:
         self.inputs = {} if inputs is None else inputs
         self.data_dict = {} if data_dict is None else data_dict
         _sort_pairs(self.data_dict)
+        self.link_joints = []
         self.build_expression()
 
     cpdef bint same_points(self, object vpoints_):
@@ -121,9 +123,9 @@ cdef class SolverSystem:
                     # Base point (slot) is fixed
                     self.slider_bases.push_back(Point(tmp_ptr, &self.constants.back()))
                     # Slot point (slot) is movable
-                    self.params.push_back(x + cos(vpoint.angle))
+                    self.params.push_back(x + cos(_radians(vpoint.angle)))
                     tmp_ptr = &self.params.back()
-                    self.params.push_back(y + sin(vpoint.angle))
+                    self.params.push_back(y + sin(_radians(vpoint.angle)))
                     self.slider_slots.push_back(Point(tmp_ptr, &self.params.back()))
                     # Pin is movable
                     x = vpoint.c[1, 0]
@@ -154,9 +156,9 @@ cdef class SolverSystem:
                 # Base point (slot) is movable
                 self.slider_bases.push_back(Point(tmp_ptr, &self.params.back()))
                 # Slot point (slot) is movable
-                self.params.push_back(x + cos(vpoint.angle))
+                self.params.push_back(x + cos(_radians(vpoint.angle)))
                 tmp_ptr = &self.params.back()
-                self.params.push_back(y + sin(vpoint.angle))
+                self.params.push_back(y + sin(_radians(vpoint.angle)))
                 self.slider_slots.push_back(Point(tmp_ptr, &self.params.back()))
                 if vpoint.pin_grounded():
                     # Pin is fixed
@@ -191,11 +193,15 @@ cdef class SolverSystem:
         cdef Point *p1
         cdef Point *p2
         cdef VLink vlink
+        cdef Coord c1, c2, c3
+        cdef bint custom, rigid
+        cdef double *u
         for vlink in self.vlinks.values():
             if len(vlink.points) < 2 or vlink.name == VLink.FRAME:
                 continue
             a = vlink.points[0]
             b = vlink.points[1]
+            custom = frozenset({a, b}) in self.data_dict
             if (a not in self.data_dict) or (b not in self.data_dict):
                 vp1 = self.vpoints[a]
                 vp2 = self.vpoints[b]
@@ -210,9 +216,32 @@ cdef class SolverSystem:
                 self.data_values.push_back(x)
                 self.cons_list.push_back(p2p_distance(p1, p2, &self.data_values.back()))
             for c in vlink.points[2:]:
-                if c in self.data_dict:
-                    # Known coordinate
+                if c in self.data_dict and a in self.data_dict and b in self.data_dict:
+                    # Known coordinates
                     continue
+                # The distances can not tell a link from its mirror image,
+                # so place the joint by its position on the link
+                c1 = self.link_coord(a, vlink)
+                c2 = self.link_coord(b, vlink)
+                c3 = self.link_coord(c, vlink)
+                x = c2.x - c1.x
+                y = c2.y - c1.y
+                rigid = x * x + y * y > 0
+                if rigid:
+                    self.link_lines.push_back([self.point_ptr(a, vlink),
+                                               self.point_ptr(b, vlink)])
+                    self.link_values.push_back(
+                        ((c3.x - c1.x) * x + (c3.y - c1.y) * y) / (x * x + y * y))
+                    u = &self.link_values.back()
+                    self.link_values.push_back(
+                        ((c3.y - c1.y) * x - (c3.x - c1.x) * y) / (x * x + y * y))
+                    self.cons_list.push_back(point_on_link(
+                        self.point_ptr(c, vlink), &self.link_lines.back(),
+                        u, &self.link_values.back()))
+                    self.link_joints.append((
+                        a, b, c, self.link_values.back() < 0,
+                        custom or frozenset({a, c}) in self.data_dict
+                        or frozenset({b, c}) in self.data_dict))
                 for d in (a, b):
                     vp1 = self.vpoints[c]
                     vp2 = self.vpoints[d]
@@ -225,7 +254,9 @@ cdef class SolverSystem:
                         x = vp1.distance(vp2)
                         self.data_dict[frozen_pair] = x
                     self.data_values.push_back(x)
-                    self.cons_list.push_back(p2p_distance(p1, p2, &self.data_values.back()))
+                    if not rigid:
+                        self.cons_list.push_back(p2p_distance(p1, p2, &self.data_values.back()))
+        self.place_on_links()
         # Slider constraints
         cdef Line *slider_slot
         cdef pair[int, int] slider
@@ -320,6 +351,34 @@ cdef class SolverSystem:
                 &self.inputs_angle.back()
             ))
 
+    cdef Coord link_coord(self, int i, VLink vlink):
+        """The current position of the joint on this link."""
+        cdef VPoint vp = self.vpoints[i]
+        if i in self.data_dict and vp.is_slider():
+            # Only the pin is known
+            return vp.to_coord(1)
+        return vp.link_pos(vlink.name)
+
+    cdef void place_on_links(self):
+        """Update the positions of the joints whose lengths were customized."""
+        cdef clist[double].iterator it = self.link_values.begin()
+        cdef double *u
+        cdef double *v
+        cdef double ab, ac, bc
+        for a, b, c, mirror, custom in self.link_joints:
+            u = de_refer_post_inc(it)
+            v = de_refer_post_inc(it)
+            if not custom:
+                continue
+            ab = self.data_dict[frozenset({a, b})]
+            ac = self.data_dict[frozenset({a, c})]
+            bc = self.data_dict[frozenset({b, c})]
+            u[0] = (ab * ab + ac * ac - bc * bc) / (2 * ab * ab)
+            # It will be NAN if the lengths can not make a triangle
+            v[0] = sqrt((ac / ab) * (ac / ab) - u[0] * u[0])
+            if mirror:
+                v[0] = -v[0]
+
     cdef bint check_known(self, int i):
         """Check known coordinates."""
         if i not in self.data_dict:
@@ -358,9 +417,15 @@ cdef class SolverSystem:
         if self.data_dict is None or data_dict is None:
             raise ValueError(f"do not accept modifications")
         _sort_pairs(data_dict)
+        pairs = {k for k in data_dict if isinstance(k, frozenset)
+                 and data_dict[k] != self.data_dict.get(k)}
         if not self.show_data() >= set(data_dict):
             raise ValueError(f"format must be {set(self.data_dict)}, not {set(data_dict)}")
         self.data_dict.update(data_dict)
+        self.link_joints = [
+            (a, b, c, mirror, custom or not pairs.isdisjoint(
+                [frozenset({a, b}), frozenset({a, c}), frozenset({b, c})]))
+            for a, b, c, mirror, custom in self.link_joints]
         cdef size_t n = 0
         # Set values
         cdef int i
@@ -369,15 +434,7 @@ cdef class SolverSystem:
         cdef Coord coord
         cdef clist[double].iterator it = self.data_values.begin()
         for i, vpoint in enumerate(self.vpoints):
-            if vpoint.grounded():
-                if i in self.data_dict:
-                    # Known coordinates
-                    coord = self.data_dict[i]
-                    handle = de_refer_post_inc(it)
-                    handle[0] = coord.x
-                    handle = de_refer_post_inc(it)
-                    handle[0] = coord.y
-            if i in self.data_dict:
+            if i in self.data_dict and not vpoint.no_link():
                 # Known coordinates
                 coord = self.data_dict[i]
                 handle = de_refer_post_inc(it)
@@ -397,12 +454,13 @@ cdef class SolverSystem:
                 handle = de_refer_post_inc(it)
                 handle[0] = self.data_dict[frozenset({a, b})]
             for c in vlink.points[2:]:
-                if c in self.data_dict:
-                    # Known coordinate
+                if c in self.data_dict and a in self.data_dict and b in self.data_dict:
+                    # Known coordinates
                     continue
                 for d in (a, b):
                     handle = de_refer_post_inc(it)
                     handle[0] = self.data_dict[frozenset({c, d})]
+        self.place_on_links()
 
     cpdef list solve(self):
         """Solve the conditions and return the result, raise ValueError if

@@ -27,8 +27,10 @@ cdef extern from "bfgs_solver/solve.h" nogil:
         Line *line1
         Line *line2
         double *parameter
+        double *parameter2
 
     Constraint point_on_point(Point *, Point *)
+    Constraint point_on_link(Point *, Line *, double *, double *)
     Constraint p2p_distance(Point *, Point *, double *)
     Constraint point_on_line(Point *, Line *)
     Constraint internal_angle(Line *, Line *, double *)

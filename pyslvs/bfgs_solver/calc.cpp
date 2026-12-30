@@ -57,6 +57,21 @@ auto point_on_line(Constraint *con) -> double {
     return (dx * dx + dy * dy) * 1e-3;
 }
 
+auto point_on_link_error(Constraint *con, double *r) {
+    auto dx = L1_P2_x - L1_P1_x;
+    auto dy = L1_P2_y - L1_P1_y;
+    auto u = *con->parameter;
+    auto v = *con->parameter2;
+    r[0] = P1_x - (L1_P1_x + u * dx - v * dy);
+    r[1] = P1_y - (L1_P1_y + u * dy + v * dx);
+}
+
+auto point_on_link(Constraint *con) -> double {
+    double r[2];
+    point_on_link_error(con, r);
+    return (r[0] * r[0] + r[1] * r[1]) * 100;
+}
+
 // The angle differences are wrapped to half a turn in each direction.
 // A sine would also accept a line which points backwards.
 auto internal_angle_error(Constraint *con) -> double {
@@ -87,6 +102,8 @@ auto length_scale(Constraint *cons, size_t cons_len) -> double {
         auto con = cons + i;
         if (con->type == P2P_DISTANCE && DISTANCE > scale)
             scale = DISTANCE;
+        else if (con->type == POINT_ON_LINK)
+            scale = fmax(scale, hypot(L1_P2_x - L1_P1_x, L1_P2_y - L1_P1_y));
     }
     return scale > 0 ? scale : 1.;
 }
@@ -96,6 +113,9 @@ auto residual(Constraint *con, double scale, double *r) -> size_t {
         case POINT_ON_POINT:
             r[0] = P2_x - P1_x;
             r[1] = P2_y - P1_y;
+            return 2;
+        case POINT_ON_LINK:
+            point_on_link_error(con, r);
             return 2;
         case P2P_DISTANCE:
             r[0] = hypot(P2_x - P1_x, P2_y - P1_y) - DISTANCE;
@@ -137,6 +157,9 @@ auto calc(Constraint *cons, size_t cons_len) -> double {
                 break;
             case LINE_INTERNAL_ANGLE:
                 error += line_internal_angle(con);
+                break;
+            case POINT_ON_LINK:
+                error += point_on_link(con);
                 break;
         }
     }

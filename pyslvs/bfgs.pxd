@@ -13,7 +13,7 @@ from libcpp.list cimport list as clist
 from libcpp.vector cimport vector
 from libcpp.map cimport map
 from .sketch_solve cimport Point, Line, Constraint
-from .expression cimport VLink
+from .expression cimport Coord, VLink
 
 cdef class SolverSystem:
     # SolverSystem(object vpoints, dict inputs = None, dict data_dict = None)
@@ -35,6 +35,9 @@ cdef class SolverSystem:
     cdef clist[Line] handles
     cdef clist[double] inputs_angle  # For editing angles
     cdef clist[double] data_values  # For editing custom values
+    cdef clist[Line] link_lines
+    cdef clist[double] link_values  # Positions of the other joints on a link
+    cdef list link_joints
 
     cpdef bint same_points(self, object vpoints_)
     cpdef frozenset show_inputs(self)
@@ -42,9 +45,11 @@ cdef class SolverSystem:
     cdef Point *point_ptr(self, int i, VLink vlink)
     cdef void build_expression(self)
     cdef bint check_known(self, int i)
+    cdef Coord link_coord(self, int i, VLink vlink)
     cpdef void set_inputs(self, dict inputs)
     cpdef void set_data(self, dict data_dict)
     cpdef list solve(self)
     cdef bint approach(self)
+    cdef void place_on_links(self)
     cdef void write(self, clist[double] &values, object new)
     cdef bint solve_once(self)

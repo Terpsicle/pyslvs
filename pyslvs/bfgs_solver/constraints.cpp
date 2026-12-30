@@ -53,6 +53,17 @@ auto point_on_point(Point *point1, Point *point2) -> Constraint {
     return con;
 }
 
+auto point_on_link(Point *point1, Line *line1, double *u, double *v)
+    -> Constraint {
+    auto con = Constraint{};
+    con.type = POINT_ON_LINK;
+    con.point1 = point1;
+    con.line1 = line1;
+    con.parameter = u;
+    con.parameter2 = v;
+    return con;
+}
+
 auto p2p_distance(Point *point1, Point *point2, double *value) -> Constraint {
     return p2p_distance_constraint(P2P_DISTANCE, point1, point2, value);
 }

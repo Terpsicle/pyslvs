@@ -189,6 +189,38 @@ class PositionTest(TestBase):
             move(vpoints, r)
             self.assertLess(distance(r[3], (r[2][0] + 100, r[2][1])), 1e-9)
 
+    def test_links_are_not_mirrored(self):
+        """A link must not flip over, even if its joints are almost in line.
+
+        The lengths are the same after a flip, so compare the turning
+        direction (twice the signed area) of every three joints.
+        """
+        def area(p, q, r):
+            return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+
+        for name in ("Ball lifter (Double)", "Ball lifter (Triple)",
+                     "Crank slider (RP joint)", "Jansen's linkage (Single)"):
+            expr, inputs = example_list(name)
+            design = parse_vpoints(expr)
+            vpoints = [p.copy() for p in design]
+            links = {}
+            for n, p in enumerate(design):
+                for link in p.links:
+                    links.setdefault(link, []).append(n)
+            links.pop('ground')
+            start = design[0].slope_angle(design[1])
+            for i in range(0, 361):
+                r = SolverSystem(vpoints, {(0, 1): (start + i) % 360}).solve()
+                move(vpoints, r)
+                pin = [c[1] if isinstance(c[0], tuple) else c for c in r]
+                for joints in links.values():
+                    for n in joints[2:]:
+                        ids = (joints[0], joints[1], n)
+                        with self.subTest(name=name, step=i, joints=ids):
+                            self.assertAlmostEqual(
+                                area(*[(design[m].x, design[m].y) for m in ids]),
+                                area(*[pin[m] for m in ids]), 6)
+
     def test_slot_position(self):
         """A slot on the ground does not move with its pin."""
         expr, inputs = example_list("Crank lifter")
