@@ -266,6 +266,37 @@ class PositionTest(TestBase):
                 move(vpoints, r)
                 angles[inputs[0]] = (angles[inputs[0]] + 1) % 360
 
+    def test_reused_solver(self):
+        """A solver which is kept and turned finds the same positions."""
+        for name in all_examples():
+            expr, inputs = example_list(name)
+            if name == "Parallel Linkage" or inputs[0][0] == inputs[0][1]:
+                continue
+            vpoints = parse_vpoints(expr)
+            design = [p.copy() for p in vpoints]
+            angles = {(b, d): design[b].slope_angle(design[d])
+                      for b, d in inputs}
+            for step in (5, 12):
+                system = SolverSystem(design, dict(angles))
+                vpoints = [p.copy() for p in design]
+                for i in range(0, 361):
+                    now = dict(angles)
+                    now[inputs[0]] = (now[inputs[0]] + i) % 360
+                    try:
+                        r = expr_solving(t_config(vpoints, inputs), vpoints, now)
+                    except ValueError:
+                        # The end of the travel
+                        break
+                    move(vpoints, r)
+                    if i % step:
+                        continue
+                    system.set_inputs(now)
+                    for p, q in zip(r, system.solve()):
+                        if isinstance(p[0], tuple):
+                            self.assertLess(distance(p[0], q[0]), 1e-6, (name, i))
+                            p, q = p[1], q[1]
+                        self.assertLess(distance(p, q), 1e-6, (name, i))
+
     def test_far_position_direct(self):
         """A far angle gives the same assembly as playing up to it."""
         for name in ("Stephenson II", "Stephenson III", "Inverted slider"):

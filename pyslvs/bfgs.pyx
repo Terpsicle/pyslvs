@@ -14,7 +14,7 @@ from typing import Sequence, Set
 from math import remainder
 cimport cython
 from cpython.mem cimport PyMem_Malloc, PyMem_Free
-from libc.math cimport M_PI, atan2, ceil, cos, fabs, sin, sqrt
+from libc.math cimport M_PI, atan2, ceil, cos, fabs, hypot, sin, sqrt
 from libcpp.pair cimport pair
 from .sketch_solve cimport (
     point_on_point,
@@ -122,11 +122,11 @@ cdef class SolverSystem:
                     self.sliders[i] = <int>self.slider_bases.size()
                     # Base point (slot) is fixed
                     self.slider_bases.push_back(Point(tmp_ptr, &self.constants.back()))
-                    # Slot point (slot) is movable
-                    self.params.push_back(x + cos(_radians(vpoint.angle)))
-                    tmp_ptr = &self.params.back()
-                    self.params.push_back(y + sin(_radians(vpoint.angle)))
-                    self.slider_slots.push_back(Point(tmp_ptr, &self.params.back()))
+                    # The direction of the slot is fixed too
+                    self.constants.push_back(x + cos(_radians(vpoint.angle)))
+                    tmp_ptr = &self.constants.back()
+                    self.constants.push_back(y + sin(_radians(vpoint.angle)))
+                    self.slider_slots.push_back(Point(tmp_ptr, &self.constants.back()))
                     # Pin is movable
                     x = vpoint.c[1, 0]
                     y = vpoint.c[1, 1]
@@ -192,6 +192,7 @@ cdef class SolverSystem:
         cdef VPoint vp1, vp2
         cdef Point *p1
         cdef Point *p2
+        cdef Point *p3
         cdef VLink vlink
         cdef Coord c1, c2, c3
         cdef bint custom, rigid
@@ -271,8 +272,6 @@ cdef class SolverSystem:
             slider_slot = &self.slider_lines.back()
             if vp1.grounded():
                 # Slot is grounded
-                self.constants.push_back(_radians(vp1.angle))
-                self.cons_list.push_back(line_internal_angle(slider_slot, &self.constants.back()))
                 self.cons_list.push_back(point_on_line(p1, slider_slot))
                 if vp1.has_offset():
                     p2 = &self.slider_bases[b]
@@ -285,27 +284,35 @@ cdef class SolverSystem:
                 # Slider between links
                 for name in vp1.links[:1]:
                     vlink = self.vlinks[name]
-                    # A base link friend
-                    c = vlink.points[0]
-                    if c == a:
-                        if len(vlink.points) < 2:
-                            # If no any friend
-                            continue
-                        c = vlink.points[1]
+                    if len(vlink.points) < 2:
+                        # If no any friend
+                        continue
+                    # The farthest friend on the base link
+                    c = max([i for i in vlink.points if i != a],
+                            key=lambda i: hypot(self.vpoints[i].x - vp1.x,
+                                                self.vpoints[i].y - vp1.y))
                     vp2 = self.vpoints[c]
-                    if vp2.is_slot_link(vlink.name):
-                        # c is a slider, and it is be connected with slot link
-                        p2 = &self.slider_bases[self.sliders[c]]
-                    else:
-                        # c is a R joint or it is not connected with slot link
-                        p2 = &self.points[c]
-                    self.slider_lines.push_back([&self.slider_bases[b], p2])
-                    self.constants.push_back(_radians(vp1.slope_angle(vp2) - vp1.angle))
-                    self.cons_list.push_back(internal_angle(
-                        slider_slot,
-                        &self.slider_lines.back(),
-                        &self.constants.back()
-                    ))
+                    p2 = self.point_ptr(c, vlink)
+                    p3 = &self.slider_bases[b]
+                    if hypot(vp2.x - vp1.x, vp2.y - vp1.y) > 0:
+                        # The slot is a part of the link. Only comparing its
+                        # angle would leave its length free, and the slot could
+                        # turn around when the length passes zero
+                        x = _radians(vp1.slope_angle(vp2) - vp1.angle)
+                        self.slider_lines.push_back([p3, p2])
+                        self.constants.push_back(cos(x))
+                        u = &self.constants.back()
+                        self.constants.push_back(-sin(x))
+                        self.cons_list.push_back(point_on_link(
+                            &self.slider_slots[b], &self.slider_lines.back(),
+                            u, &self.constants.back()))
+                        # Start from the current direction
+                        x = p2.x[0] - p3.x[0]
+                        y = p2.y[0] - p3.y[0]
+                        self.slider_slots[b].x[0] = (
+                            p3.x[0] + u[0] * x - self.constants.back() * y)
+                        self.slider_slots[b].y[0] = (
+                            p3.y[0] + u[0] * y + self.constants.back() * x)
                     self.cons_list.push_back(point_on_line(p1, slider_slot))
                     if vp1.has_offset():
                         p2 = &self.slider_bases[b]
