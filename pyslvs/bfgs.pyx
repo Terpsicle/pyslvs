@@ -501,7 +501,8 @@ cdef class SolverSystem:
         """Turn the inputs from the current position to the requested one.
 
         A mechanism has several assemblies for the same input, so a far
-        position is reached in small steps, which keeps the assembly.
+        position is reached in small steps, which keeps the assembly. A step
+        is halved if it fails, since some links turn faster than the input.
         """
         targets = list(self.inputs_angle)
         start = []
@@ -514,26 +515,34 @@ cdef class SolverSystem:
             change.append(remainder(targets[len(start)] - angle, 2 * M_PI))
             start.append(angle)
         cdef double far = max([fabs(a) for a in change], default=0.)
-        if far <= INPUT_STEP:
-            return self.solve_once()
         params = list(self.params)
-        cdef int k, n
-        cdef bint ok = False
+        cdef double done, step, smallest
         for turn in (0, 1):
             if turn:
+                if far <= INPUT_STEP:
+                    break
                 # The other way around
                 change = [a - 2 * M_PI if a > 0 else a + 2 * M_PI if a < 0 else a
                           for a in change]
                 far = max([fabs(a) for a in change])
-            n = <int>ceil(far / INPUT_STEP)
-            for k in range(1, n + 1):
-                self.write(self.inputs_angle, targets if k == n else [
-                    a + b * k / n for a, b in zip(start, change)])
-                ok = self.solve_once()
-                if not ok:
-                    break
-            if ok:
-                return True
+            step = 1 / max(1., ceil(far / INPUT_STEP))
+            smallest = step / 20
+            done = 0
+            good = params
+            while step > smallest:
+                if done + step > 1 - 1e-9:
+                    self.write(self.inputs_angle, targets)
+                else:
+                    self.write(self.inputs_angle, [
+                        a + b * (done + step) for a, b in zip(start, change)])
+                if self.solve_once():
+                    done += step
+                    if done > 1 - 1e-9:
+                        return True
+                    good = list(self.params)
+                else:
+                    self.write(self.params, good)
+                    step /= 2
             self.write(self.params, params)
         self.write(self.inputs_angle, targets)
         return False
