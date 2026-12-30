@@ -19,4 +19,11 @@ enum {
 
 double calc(Constraint *, size_t);
 
+/// The longest link, used to compare angles with lengths.
+double length_scale(Constraint *, size_t);
+
+/// Write the true error of one constraint and return the number of values.
+/// Every value is a length: an angle is multiplied by the scale.
+size_t residual(Constraint *, double scale, double *);
+
 #endif  // CLAC_H

@@ -11,9 +11,10 @@ email: pyslvs@gmail.com
 """
 
 from typing import Sequence, Set
+from math import remainder
 cimport cython
 from cpython.mem cimport PyMem_Malloc, PyMem_Free
-from libc.math cimport M_PI, cos, sin
+from libc.math cimport M_PI, atan2, ceil, cos, fabs, sin
 from libcpp.pair cimport pair
 from .sketch_solve cimport (
     point_on_point,
@@ -26,6 +27,10 @@ from .sketch_solve cimport (
 from .expression cimport get_vlinks, VJoint, VPoint, Coord
 
 
+# The largest change of an input at once, 5 degrees
+cdef double INPUT_STEP = M_PI / 36
+
+
 cdef inline double *de_refer_post_inc(clist[double].iterator &it):
     """Implement &(*it++) in C++."""
     return &cython.operator.dereference(cython.operator.postincrement(it))
@@ -33,7 +38,7 @@ cdef inline double *de_refer_post_inc(clist[double].iterator &it):
 
 cdef inline void _sort_pairs(dict data_dict):
     """Sort the pairs in data_dict."""
-    for k in data_dict:
+    for k in list(data_dict):
         if isinstance(k, (Sequence, Set)) and len(k) == 2:
             data_dict[frozenset(k)] = data_dict.pop(k)
 
@@ -407,6 +412,85 @@ cdef class SolverSystem:
         + Revolute joints: Tuple[float, float]
         + Slider joints: Tuple[Tuple[float, float], Tuple[float, float]]
         """
+        if not self.approach():
+            raise ValueError("no valid solutions were found from initialed values")
+        cdef int i
+        cdef VPoint vp
+        cdef Coord c
+        cdef Point p1, p2
+        solved_points = []
+        for i, vp in enumerate(self.vpoints):
+            if i in self.data_dict or vp.no_link():
+                if vp.no_link():
+                    c = Coord.__new__(Coord, vp.c[0, 0], vp.c[0, 1])
+                else:
+                    c = self.data_dict[i]
+                if vp.type == VJoint.R:
+                    solved_points.append((c.x, c.y))
+                else:
+                    solved_points.append(((c.x, c.y), (c.x, c.y)))
+                continue
+            p1 = self.points[i]
+            if vp.type == VJoint.R:
+                solved_points.append((p1.x[0], p1.y[0]))
+            else:
+                p2 = self.slider_bases[self.sliders[i]]
+                solved_points.append(((p2.x[0], p2.y[0]),
+                                      (p1.x[0], p1.y[0])))
+        return solved_points
+
+    cdef bint approach(self):
+        """Turn the inputs from the current position to the requested one.
+
+        A mechanism has several assemblies for the same input, so a far
+        position is reached in small steps, which keeps the assembly.
+        """
+        targets = list(self.inputs_angle)
+        start = []
+        change = []
+        cdef Line handle
+        cdef double angle
+        for handle in self.handles:
+            angle = atan2(handle.p2.y[0] - handle.p1.y[0],
+                          handle.p2.x[0] - handle.p1.x[0])
+            change.append(remainder(targets[len(start)] - angle, 2 * M_PI))
+            start.append(angle)
+        cdef double far = max([fabs(a) for a in change], default=0.)
+        if far <= INPUT_STEP:
+            return self.solve_once()
+        params = list(self.params)
+        cdef int k, n
+        cdef bint ok = False
+        for turn in (0, 1):
+            if turn:
+                # The other way around
+                change = [a - 2 * M_PI if a > 0 else a + 2 * M_PI if a < 0 else a
+                          for a in change]
+                far = max([fabs(a) for a in change])
+            n = <int>ceil(far / INPUT_STEP)
+            for k in range(1, n + 1):
+                self.write(self.inputs_angle, targets if k == n else [
+                    a + b * k / n for a, b in zip(start, change)])
+                ok = self.solve_once()
+                if not ok:
+                    break
+            if ok:
+                return True
+            self.write(self.params, params)
+        self.write(self.inputs_angle, targets)
+        return False
+
+    cdef void write(self, clist[double] &values, object new):
+        """Set the values in place, the constraints point to them."""
+        cdef clist[double].iterator it = values.begin()
+        cdef double *handle
+        cdef double v
+        for v in new:
+            handle = de_refer_post_inc(it)
+            handle[0] = v
+
+    cdef bint solve_once(self):
+        """Solve the current conditions from the current position."""
         # Pointer of parameters
         cdef size_t params_count = <int>self.params.size()
         cdef double **params_ptr = <double **>PyMem_Malloc(sizeof(double *) * params_count)
@@ -424,32 +508,6 @@ cdef class SolverSystem:
             i += 1
         # Solve
         cdef bint flag = solve(params_ptr, params_count, cons, cons_count, False)
-        cdef VPoint vp
-        cdef Coord c
-        cdef Point p1, p2
-        if flag:
-            solved_points = []
-            for i, vp in enumerate(self.vpoints):
-                if i in self.data_dict or vp.no_link():
-                    if vp.no_link():
-                        c = Coord.__new__(Coord, vp.c[0, 0], vp.c[0, 1])
-                    else:
-                        c = self.data_dict[i]
-                    if vp.type == VJoint.R:
-                        solved_points.append((c.x, c.y))
-                    else:
-                        solved_points.append(((c.x, c.y), (c.x, c.y)))
-                    continue
-                p1 = self.points[i]
-                if vp.type == VJoint.R:
-                    solved_points.append((p1.x[0], p1.y[0]))
-                else:
-                    p2 = self.slider_bases[self.sliders[i]]
-                    solved_points.append(((p2.x[0], p2.y[0]),
-                                          (p1.x[0], p1.y[0])))
         PyMem_Free(params_ptr)
         PyMem_Free(cons)
-        if flag:
-            return solved_points
-        else:
-            raise ValueError("no valid solutions were found from initialed values")
+        return flag

@@ -45,3 +45,6 @@ cdef class SolverSystem:
     cpdef void set_inputs(self, dict inputs)
     cpdef void set_data(self, dict data_dict)
     cpdef list solve(self)
+    cdef bint approach(self)
+    cdef void write(self, clist[double] &values, object new)
+    cdef bint solve_once(self)

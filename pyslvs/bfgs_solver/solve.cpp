@@ -17,8 +17,12 @@
 #define PERT_MIN 1e-10
 #define CONVERGENCE_ROUGH 1e-8
 #define CONVERGENCE_FINE 1e-10
-#define VALID_SOLUTION_FINE 1e-12
-#define VALID_SOLUTION_ROUGH 1e-4
+// The largest error of a solution, compared with the longest link.
+// Mechanism files keep four decimals, so a tighter limit would refuse
+// redundant links which only disagree by that rounding.
+#define VALID_ERROR 1e-6
+#define NEWTON_ERROR 1e-14
+#define NEWTON_ITER 40
 
 // Dynamic arrays
 using array1d = std::vector<double>;
@@ -35,6 +39,128 @@ auto cal_grad(double *param, Constraint *cons, size_t cons_len, double pert)
     *param = tmp;
     return 0.5 * (second - first) / pert;
 }
+
+/// All constraint errors. Return the largest one.
+auto residuals(Constraint *cons, size_t cons_len, double scale, array1d &r)
+    -> double {
+    r.clear();
+    double v[2];
+    auto worst = 0.;
+    for (auto i = 0u; i < cons_len; i++) {
+        auto n = residual(cons + i, scale, v);
+        for (auto j = 0u; j < n; j++) {
+            r.push_back(v[j]);
+            // A NAN must be the worst
+            if (!(fabs(v[j]) <= worst))
+                worst = fabs(v[j]);
+        }
+    }
+    return worst;
+}
+
+auto square_sum(const array1d &r) -> double {
+    auto sum = 0.;
+    for (auto v : r)
+        sum += v * v;
+    return sum;
+}
+
+/// Solve the symmetric matrix by Cholesky decomposition.
+auto cholesky(array2d a, array1d &b) -> bool {
+    auto n = b.size();
+    for (auto i = 0u; i < n; i++)
+        for (auto j = 0u; j <= i; j++) {
+            auto sum = a[i][j];
+            for (auto k = 0u; k < j; k++)
+                sum -= a[i][k] * a[j][k];
+            if (i != j)
+                a[i][j] = sum / a[j][j];
+            else if (sum > 0)
+                a[i][i] = sqrt(sum);
+            else
+                return false;
+        }
+    for (auto i = 0u; i < n; i++) {
+        for (auto k = 0u; k < i; k++)
+            b[i] -= a[i][k] * b[k];
+        b[i] /= a[i][i];
+    }
+    for (auto i = n; i-- > 0;) {
+        for (auto k = i + 1; k < n; k++)
+            b[i] -= a[k][i] * b[k];
+        b[i] /= a[i][i];
+    }
+    return true;
+}
+
+/// Finish the solution with damped Newton steps (Levenberg-Marquardt) on the
+/// constraint errors. The search above works with a sum of squares, which
+/// can not see an error smaller than the square root of the rounding.
+///
+/// Return true if every constraint is satisfied.
+auto refine(double **param, size_t n, Constraint *cons, size_t cons_len)
+    -> bool {
+    auto scale = length_scale(cons, cons_len);
+    auto r = array1d(), r1 = array1d(), r2 = array1d();
+    auto worst = residuals(cons, cons_len, scale, r);
+    auto m = r.size();
+    auto cost = square_sum(r);
+    auto damp = 1e-10;
+    auto jac = array2d(m, array1d(n));
+    auto old = array1d(n);
+    for (auto iter = 0; iter < NEWTON_ITER && worst > NEWTON_ERROR * scale;
+         iter++) {
+        auto h = 1e-6 * scale;
+        for (auto j = 0u; j < n; j++) {
+            old[j] = *param[j];
+            *param[j] = old[j] - h;
+            residuals(cons, cons_len, scale, r1);
+            *param[j] = old[j] + h;
+            residuals(cons, cons_len, scale, r2);
+            *param[j] = old[j];
+            for (auto i = 0u; i < m; i++)
+                jac[i][j] = (r2[i] - r1[i]) / (2 * h);
+        }
+        auto normal = array2d(n, array1d(n));
+        auto right = array1d(n);
+        auto top = 0.;
+        for (auto i = 0u; i < n; i++) {
+            for (auto k = 0u; k < m; k++)
+                right[i] -= jac[k][i] * r[k];
+            for (auto j = 0u; j <= i; j++)
+                for (auto k = 0u; k < m; k++)
+                    normal[i][j] += jac[k][i] * jac[k][j];
+            top = fmax(top, normal[i][i]);
+        }
+        auto better = false;
+        for (; damp < 1e6; damp *= 10) {
+            auto a = normal;
+            auto step = right;
+            for (auto i = 0u; i < n; i++)
+                a[i][i] += damp * top;
+            if (!cholesky(a, step))
+                continue;
+            for (auto i = 0u; i < n; i++)
+                *param[i] = old[i] + step[i];
+            auto new_worst = residuals(cons, cons_len, scale, r1);
+            auto new_cost = square_sum(r1);
+            if (new_cost < cost) {
+                better = true;
+                worst = new_worst;
+                cost = new_cost;
+                r = r1;
+                damp = fmax(damp * 0.1, 1e-14);
+                break;
+            }
+        }
+        if (!better) {
+            for (auto i = 0u; i < n; i++)
+                *param[i] = old[i];
+            break;
+        }
+    }
+    return worst <= VALID_ERROR * scale;
+}
 }  // namespace
 
 auto solve(double **param, size_t param_len, Constraint *cons, size_t cons_len,
@@ -46,7 +172,7 @@ auto solve(double **param, size_t param_len, Constraint *cons, size_t cons_len,
     // Calculate Function at the starting point:
     auto f0 = calc(cons, cons_len);
     if (f0 < EPS)
-        return true;
+        return refine(param, param_len, cons, cons_len);
 
     // Calculate the gradient at the starting point:
     // The gradient vector (1xn)
@@ -306,7 +432,7 @@ auto solve(double **param, size_t param_len, Constraint *cons, size_t cons_len,
         /////////////////////////////////////////////////////////////
     }
     // End of function
-    if (fnew < (is_fine ? VALID_SOLUTION_FINE : VALID_SOLUTION_ROUGH))
+    if (refine(param, param_len, cons, cons_len))
         return true;
     // Replace the bad numbers with the last result
     for (auto i = 0u; i < param_len; i++)
