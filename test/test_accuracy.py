@@ -17,7 +17,7 @@ from random import Random
 from numpy import array, arange, hypot as np_hypot, cos as np_cos, sin as np_sin
 from pyslvs import (
     Coord, VPoint, VJoint, SolverSystem, pllp, plpp, palp, parse_vpoints,
-    t_config, expr_solving, example_list, vpoint_dof,
+    t_config, expr_solving, example_list, all_examples, vpoint_dof,
 )
 from pyslvs.optimization import derivative, curvature
 from . import TestBase
@@ -220,6 +220,68 @@ class PositionTest(TestBase):
                             self.assertAlmostEqual(
                                 area(*[(design[m].x, design[m].y) for m in ids]),
                                 area(*[pin[m] for m in ids]), 6)
+
+    def test_solvers_agree(self):
+        """Two independent methods give the same position.
+
+        The parallelogram is left out. It has two assemblies after its dead
+        center, and both of them are correct.
+        """
+        for name in all_examples():
+            expr, inputs = example_list(name)
+            if name == "Parallel Linkage" or inputs[0][0] == inputs[0][1]:
+                continue
+            design = parse_vpoints(expr)
+            vpoints = [p.copy() for p in design]
+            angles = {(b, d): design[b].slope_angle(design[d])
+                      for b, d in inputs}
+            for i in range(0, 361):
+                try:
+                    r = expr_solving(t_config(vpoints, inputs), vpoints, angles)
+                except ValueError:
+                    with self.assertRaises(ValueError, msg=(name, i)):
+                        SolverSystem(vpoints, angles).solve()
+                    break
+                for p, q in zip(r, SolverSystem(vpoints, angles).solve()):
+                    if isinstance(p[0], tuple):
+                        self.assertLess(distance(p[0], q[0]), 1e-7, (name, i))
+                        p, q = p[1], q[1]
+                    self.assertLess(distance(p, q), 1e-7, (name, i))
+                move(vpoints, r)
+                angles[inputs[0]] = (angles[inputs[0]] + 1) % 360
+
+    def test_far_position_direct(self):
+        """A far angle gives the same assembly as playing up to it."""
+        for name in ("Stephenson II", "Stephenson III", "Inverted slider"):
+            expr, inputs = example_list(name)
+            design = parse_vpoints(expr)
+            exprs = t_config(design, inputs)
+            vpoints = [p.copy() for p in design]
+            start = design[inputs[0][0]].slope_angle(design[inputs[0][1]])
+            for i in range(0, 181):
+                angles = {inputs[0]: (start + i) % 360}
+                r = expr_solving(t_config(vpoints, inputs), vpoints, angles)
+                move(vpoints, r)
+                if i % 20:
+                    continue
+                for p, q in zip(r, expr_solving(exprs, design, angles)):
+                    if isinstance(p[0], tuple):
+                        p, q = p[1], q[1]
+                    self.assertLess(distance(p, q), 1e-6, (name, i))
+
+    def test_moving_slot_position(self):
+        """A slot on a turning link moves with the link."""
+        vpoints = parse_vpoints(
+            "M[J[R, P[0, 0], L[ground, L1]], J[R, P[50, 0], L[ground, L2]], "
+            "J[R, P[80, 10], L[L1]], J[RP, A[0], P[80, 0], L[L1, L2]]]")
+        for i in range(0, 361, 2):
+            r = expr_solving(t_config(vpoints, ((1, 3),)), vpoints, {(1, 3): i})
+            move(vpoints, r)
+            slot, pin = r[3]
+            x, y = 50 + 30 * cos(radians(i)), 30 * sin(radians(i))
+            self.assertLess(distance(pin, (x, y)), 1e-7)
+            s = 80 / hypot(x, y)
+            self.assertLess(distance(slot, (x * s, y * s)), 1e-6)
 
     def test_slot_position(self):
         """A slot on the ground does not move with its pin."""

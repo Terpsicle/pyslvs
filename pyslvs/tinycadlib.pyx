@@ -10,7 +10,8 @@ license: AGPL
 email: pyslvs@gmail.com
 """
 
-from libc.math cimport M_PI, NAN, sin, cos
+from math import remainder
+from libc.math cimport M_PI, NAN, ceil, sin, cos
 from .expression cimport Coord, VJoint, VPoint, VLink, distance, slope_angle
 from .bfgs cimport SolverSystem
 from numpy import zeros, array
@@ -284,6 +285,98 @@ cdef bint preprocessing(EStack exprs, object vpoints, object inputs,
     return dof <= len(inputs) <= vp_dof
 
 
+cdef (double, double) slot_base(int node, object vpoints, dict pos):
+    """Return the slot base of a slider, which is fixed on its first link.
+
+    `pos` has the solved pin positions. The first link is moved there by the
+    two joints with the longest distance.
+    """
+    cdef VPoint vp = vpoints[node]
+    cdef VPoint vp1, vp2
+    cdef double x = vp.c[0, 0]
+    cdef double y = vp.c[0, 1]
+    if vp.grounded():
+        return x, y
+    # The slot of another slider is not known here, only its pin
+    friends = [i for i in range(len(vpoints)) if i != node
+               and vp.links[0] in (<VPoint>vpoints[i]).links
+               and not (<VPoint>vpoints[i]).is_slot_link(vp.links[0])]
+    cdef double dx, dy, ex, ey, d2, u, v
+    cdef double longest = 0
+    cdef int i, j, a, b
+    for i in friends:
+        for j in friends:
+            if j <= i:
+                continue
+            d2 = (<VPoint>vpoints[i]).distance(vpoints[j])
+            if d2 > longest:
+                longest = d2
+                a = i
+                b = j
+    if longest == 0:
+        return x, y
+    vp1 = vpoints[a]
+    vp2 = vpoints[b]
+    dx = vp2.cx - vp1.cx
+    dy = vp2.cy - vp1.cy
+    d2 = dx * dx + dy * dy
+    u = ((x - vp1.cx) * dx + (y - vp1.cy) * dy) / d2
+    v = ((y - vp1.cy) * dx - (x - vp1.cx) * dy) / d2
+    ex = pos[b][0] - pos[a][0]
+    ey = pos[b][1] - pos[a][1]
+    return pos[a][0] + u * ex - v * ey, pos[a][1] + u * ey + v * ex
+
+
+cdef list approach(EStack exprs, object vpoints, dict inputs):
+    """Turn the inputs from the current position in steps of 5 degrees.
+
+    The iterative method searches from the current position. If the requested
+    position is far away, it could find another assembly of the mechanism.
+    Return the result, or None if the position is near.
+    """
+    cdef VPoint vp1, vp2
+    cdef double far = 0
+    start = {}
+    change = {}
+    for (b, d), angle in inputs.items():
+        if b == d:
+            continue
+        vp1 = vpoints[b]
+        vp2 = vpoints[d]
+        start[b, d] = vp1.slope_angle(vp2, 0, 0)
+        change[b, d] = remainder(angle - start[b, d], 360)
+        far = max(far, abs(change[b, d]))
+    if far <= 5 + 1e-9:
+        return None
+    cdef int k, n
+    for turn in (0, 360):
+        if turn:
+            # The other way around
+            change = {p: a - turn if a > 0 else a + turn if a < 0 else a
+                      for p, a in change.items()}
+        far = max(map_abs(change))
+        n = <int>ceil(far / 5)
+        moved = [vp1.copy() for vp1 in vpoints]
+        try:
+            for k in range(1, n + 1):
+                angles = inputs if k == n else {
+                    p: start[p] + a * k / n for p, a in change.items()}
+                result = expr_solving(exprs, moved, {**inputs, **angles})
+                for vp1, c in zip(moved, result):
+                    if vp1.is_slider():
+                        vp1.move(c[0], c[1])
+                    else:
+                        vp1.move(c)
+            return result
+        except ValueError:
+            if turn:
+                raise
+
+
+cdef list map_abs(dict values):
+    return [abs(v) for v in values.values()]
+
+
 cpdef list expr_solving(
     EStack exprs,
     object vpoints,
@@ -318,30 +411,45 @@ cpdef list expr_solving(
             if e.func == PLPP:
                 status[e.c3.second] = True
     cdef bint bfgs_mode = not all(status.values())
+    cdef list result
+    if bfgs_mode:
+        result = approach(exprs, vpoints, dict(inputs))
+        if result is not None:
+            return result
     # Solve
     cdef ExprSolver solver = ExprSolver(exprs.stack, joint_pos, param)
     if not solver.solve():
         raise ValueError("solve failed")
     # Use BFGS mode
     cdef pair[Sym, CCoord] jp
+    cdef int i
+    cdef VPoint vp
     if bfgs_mode:
         data_dict = {}
         for jp in solver.joint_pos:
             if (
                 jp.first.first == P_LABEL
                 and status[jp.first.second]
+                # The slot of these sliders is unknown, so solve them again
+                and (not (<VPoint>vpoints[jp.first.second]).is_slider()
+                     or (<VPoint>vpoints[jp.first.second]).grounded())
             ):
                 data_dict[jp.first.second] = Coord.__new__(Coord, jp.second.x,
                                                            jp.second.y)
-        return SolverSystem(vpoints, inputs, data_dict).solve()
+        result = SolverSystem(vpoints, inputs, data_dict).solve()
+        for i, vp in enumerate(vpoints):
+            if vp.is_slider() and i in data_dict:
+                result[i] = ((vp.c[0, 0], vp.c[0, 1]), result[i][1])
+        return result
     rt = []
-    cdef int i
     cdef CCoord c
-    cdef VPoint vp
+    pins = {i: (solver.joint_pos[Sym(P_LABEL, i)].x,
+                solver.joint_pos[Sym(P_LABEL, i)].y)
+            for i in range(len(vpoints))}
     for i, vp in enumerate(vpoints):
         c = solver.joint_pos[Sym(P_LABEL, i)]
         if vp.is_slider():
-            rt.append(((vp.c[0, 0], vp.c[0, 1]), (c.x, c.y)))
+            rt.append((slot_base(i, vpoints, pins), (c.x, c.y)))
         else:
             rt.append((c.x, c.y))
     return rt

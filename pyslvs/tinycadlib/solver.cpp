@@ -4,6 +4,7 @@
 
 #include "solver.h"
 #include <cmath>
+#include <limits>
 #include <utility>
 
 namespace {
@@ -13,6 +14,15 @@ namespace {
 
     auto slope_angle(double x1, double y1, double x2, double y2) -> double {
         return atan2(y1 - y2, x1 - x2);
+    }
+}
+
+/// The rounding error of a distance calculated from these numbers.
+/// Links which are exactly in line may look too short by this much.
+namespace {
+    auto rounding(CCoord c1, CCoord c2, double length) -> double {
+        return 16 * std::numeric_limits<double>::epsilon()
+               * (fabs(c1.x) + fabs(c1.y) + fabs(c2.x) + fabs(c2.y) + length);
     }
 }
 
@@ -36,14 +46,18 @@ auto cpllp(CCoord c1, double d0, double d1, CCoord c2, bool inverse) -> CCoord {
     auto dx = c2.x - c1.x;
     auto dy = c2.y - c1.y;
     auto d = distance(c1.x, c1.y, c2.x, c2.y);
-    if (d > d0 + d1)
+    auto gap = rounding(c1, c2, d0 + d1);
+    if (d > d0 + d1 + gap)
         return {NAN, NAN};
-    if (d < fabs(d0 - d1))
+    if (d < fabs(d0 - d1) - gap)
         return {NAN, NAN};
-    if (d == 0 && d0 == d1)
+    if (d == 0)
         return {NAN, NAN};
-    auto a = (d0 * d0 - d1 * d1 + d * d) / (2 * d);
-    auto h = sqrt(d0 * d0 - a * a);
+    auto a = ((d0 - d1) * (d0 + d1) / d + d) / 2;
+    // Heron's formula: a difference of squares would lose half of the digits
+    // when the links are almost in line
+    auto area = (d0 + d1 + d) * (d0 + d1 - d) * (d + d1 - d0) * (d + d0 - d1);
+    auto h = area > 0 ? sqrt(area) / (2 * d) : 0.;
     auto xm = c1.x + a * dx / d;
     auto ym = c1.y + a * dy / d;
     if (inverse)
@@ -59,11 +73,11 @@ auto cplpp(CCoord c1, double d0, CCoord c2, CCoord c3, bool inverse) -> CCoord {
     auto u = ((c1.x - c2.x) * dx + (c1.y - c2.y) * dy) / (line_mag * line_mag);
     auto inter = CCoord{c2.x + u * dx, c2.y + u * dy};
     auto d = distance(c1.x, c1.y, inter.x, inter.y);
-    if (d > d0)
+    if (d > d0 + rounding(c1, c2, d0 + distance(c1.x, c1.y, c2.x, c2.y)))
         return {NAN, NAN};
-    else if (d == d0)
+    else if (d >= d0)
         return inter;
-    d = sqrt(d0 * d0 - d * d) / line_mag;
+    d = sqrt((d0 - d) * (d0 + d)) / line_mag;
     dx *= d;
     dy *= d;
     if (inverse)
@@ -74,15 +88,24 @@ auto cplpp(CCoord c1, double d0, CCoord c2, CCoord c3, bool inverse) -> CCoord {
 
 auto cpalp(CCoord c1, double a0, double d0, CCoord c2, bool inverse) -> CCoord {
     a0 += slope_angle(c2.x, c2.y, c1.x, c1.y);
-    auto tan_a = tan(a0);
-    auto tan2_a = tan_a * tan_a;
-    auto tan2_a1 = tan2_a + 1;
-    auto c1l = c1.x - c1.y / tan_a;
-    auto c1c2x = c1.x - c2.x;
-    auto c1c2y = c1.y - c2.y;
-    auto sq = sqrt(d0 * d0 * tan2_a1 - c1c2x * c1c2x * tan2_a - c1c2y * c1c2y + 2 * tan_a * c1c2y * c1c2x);
-    auto cx = c1l - (c1l - c2.y * tan_a - c2.x + (inverse ? -sq : sq)) / tan2_a1;
-    return {cx, tan_a * (cx - c1.x) + c1.y};
+    // Meet the line from c1 with the circle around c2. The direction vector
+    // works for every angle, a tangent does not exist for a vertical line.
+    auto ux = cos(a0);
+    auto uy = sin(a0);
+    if (ux < 0) {
+        // Order the two results from left to right
+        ux = -ux;
+        uy = -uy;
+    }
+    auto dx = c2.x - c1.x;
+    auto dy = c2.y - c1.y;
+    auto along = dx * ux + dy * uy;
+    auto away = fabs(dx * uy - dy * ux);
+    if (away > d0 + rounding(c1, c2, d0))
+        return {NAN, NAN};
+    auto h = away < d0 ? sqrt((d0 - away) * (d0 + away)) : 0.;
+    auto t = along + (inverse ? h : -h);
+    return {c1.x + t * ux, c1.y + t * uy};
 }
 
 
