@@ -116,9 +116,9 @@ cdef double[:] _curvature(double[:, :] path) nogil:
     cdef double[:, :] p2d = _derivative(p1d)
     cdef double[:] k
     with gil:
-        k = zeros(len(path) - 2, dtype=f64)
+        k = zeros(len(p1d), dtype=f64)
     cdef int i
-    for i in range(len(path) - 2):
+    for i in range(len(p1d)):
         k[i] = ((p1d[i, 0] * p2d[i, 1] - p2d[i, 0] * p1d[i, 1])
                 / (p1d[i, 0] * p1d[i, 0] + p1d[i, 1] * p1d[i, 1]) ** 1.5)
     return k
@@ -130,28 +130,40 @@ def derivative(double[:, :] p):
 
 
 cdef double[:, :] _derivative(double[:, :] p) nogil:
-    """Differential function backend."""
+    """Differential function backend.
+
+    Use the samples on both sides, a one-sided difference is late by half a
+    sample. A closed path continues at its start. The ends of an open path use
+    three samples from one side.
+    """
     cdef double[:, :] pd
     with gil:
         pd = zeros((len(p), 2), dtype=f64)
-    cdef double max0 = 0
-    cdef double max1 = 0
+    cdef int n = <int>len(p)
     cdef int i, j
-    for i in range(len(p)):
-        j = i + 1
-        if j >= len(p):
-            j = 0
-        pd[i, 0] = p[j, 0] - p[i, 0]
-        pd[i, 1] = p[j, 1] - p[i, 1]
-        if pd[i, 0] > max0:
-            max0 = pd[i, 0]
-        if pd[i, 1] > max1:
-            max1 = pd[i, 1]
-    i = len(p) - 1
-    if max0 == pd[i, 0] or max1 == pd[i, 1]:
-        return pd[:i]
-    else:
+    if n < 2:
         return pd
+    # Compare the gap between the ends with the largest step
+    cdef double step = 0
+    for i in range(n - 1):
+        step = max(step, distance(p[i, 0], p[i, 1], p[i + 1, 0], p[i + 1, 1]))
+    cdef double gap = distance(p[0, 0], p[0, 1], p[n - 1, 0], p[n - 1, 1])
+    cdef bint closed = n > 3 and gap <= step * 1.5
+    if closed and gap <= step * 1e-6:
+        # The start is recorded again at the end
+        n -= 1
+    for j in range(2):
+        for i in range(1, n - 1):
+            pd[i, j] = (p[i + 1, j] - p[i - 1, j]) / 2
+        if closed:
+            pd[0, j] = (p[1, j] - p[n - 1, j]) / 2
+            pd[n - 1, j] = (p[0, j] - p[n - 2, j]) / 2
+        elif n == 2:
+            pd[0, j] = pd[1, j] = p[1, j] - p[0, j]
+        else:
+            pd[0, j] = (4 * p[1, j] - 3 * p[0, j] - p[2, j]) / 2
+            pd[n - 1, j] = (3 * p[n - 1, j] - 4 * p[n - 2, j] + p[n - 3, j]) / 2
+    return pd[:n]
 
 
 def path_signature(double[:] k, double maximum = 100):
