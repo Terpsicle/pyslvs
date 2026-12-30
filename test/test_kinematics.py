@@ -197,3 +197,21 @@ class KinematicsTest(TestBase):
             self.assertAlmostEqual(
                 degrees(acos(abs(30 * sin(radians(i))) / 80)),
                 transmission_angle(vpoints, exprs.as_list()), 9)
+
+    def test_rigid_structure(self):
+        """Three cranks can only turn if they are parallel and equal."""
+        def cranks(x: float, y: float):
+            return Kinematics([
+                VPoint.r_joint(['ground', 'L1'], 0, 0),
+                VPoint.r_joint(['ground', 'L2'], 50, 0),
+                VPoint.r_joint(['ground', 'L3'], 90, 0),
+                VPoint.r_joint(['L1', 'L4'], 10, 30),
+                VPoint.r_joint(['L2', 'L4'], 60, 30),
+                VPoint.r_joint(['L3', 'L4'], x, y),
+            ], ()).mobility()
+
+        self.assertEqual(1, cranks(100, 30))
+        # The normals of all cranks still meet in a point, so it can shake
+        # by an infinitely small amount, but it can not turn
+        self.assertEqual(0, cranks(105, 45))
+        self.assertEqual(0, cranks(100, 31))
